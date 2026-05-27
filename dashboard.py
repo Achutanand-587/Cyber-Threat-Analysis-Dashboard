@@ -13,12 +13,13 @@ from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QFileDialog,
     QGridLayout,
+    QHeaderView,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMainWindow,
     QPushButton,
     QProgressBar,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -27,8 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from monitors.file_monitor import FileMonitor
-from monitors.login_monitor import LoginMonitor
-from monitors.url_scanner import URLScanner
+from login_page import LoginPage
 from utils import get_current_time, limit_risk_score, setup_logging, write_log
 
 
@@ -43,10 +43,9 @@ class CyberDashboardWindow(QMainWindow):
         self.active_alerts = 0
         self.graph_values = []
         self.file_alert_queue = []
+        self.login_page = None
 
         # Create monitor objects.
-        self.login_monitor = LoginMonitor()
-        self.url_scanner = URLScanner()
         self.file_monitor = FileMonitor(self)
 
         # Start logging system.
@@ -54,7 +53,8 @@ class CyberDashboardWindow(QMainWindow):
 
         # Create the window and dashboard widgets.
         self.setWindowTitle("Cyber Threat Monitoring Dashboard")
-        self.setFixedSize(1100, 720)
+        self.setMinimumSize(1000, 650)
+        self.resize(1100, 760)
         self.create_ui()
         self.apply_dark_theme()
         self.load_logs_table()
@@ -66,6 +66,8 @@ class CyberDashboardWindow(QMainWindow):
         # Main widget and main layout.
         main_widget = QWidget()
         main_layout = QVBoxLayout()
+        main_layout.setContentsMargins(12, 12, 12, 12)
+        main_layout.setSpacing(8)
         main_widget.setLayout(main_layout)
         self.setCentralWidget(main_widget)
 
@@ -105,46 +107,44 @@ class CyberDashboardWindow(QMainWindow):
         self.graph_widget.setLabel("bottom", "Last 20 Seconds")
         self.graph_widget.showGrid(x=True, y=True)
         self.graph_line = self.graph_widget.plot([], [], pen=pg.mkPen("#00ff88", width=3))
+        self.graph_widget.setMinimumHeight(180)
+        self.graph_widget.setMaximumHeight(220)
         middle_layout.addWidget(self.graph_widget, 2)
 
         self.alert_box = QTextEdit()
         self.alert_box.setReadOnly(True)
         self.alert_box.setPlaceholderText("Latest alerts will appear here...")
+        self.alert_box.setMinimumHeight(180)
+        self.alert_box.setMaximumHeight(220)
         middle_layout.addWidget(self.alert_box, 1)
 
-        # Create URL scanner area.
-        url_layout = QHBoxLayout()
-        main_layout.addLayout(url_layout)
+        # Create action buttons.
+        button_layout = QHBoxLayout()
+        main_layout.addLayout(button_layout)
 
-        self.url_input = QLineEdit()
-        self.url_input.setPlaceholderText("Enter URL to scan")
-        self.scan_button = QPushButton("Scan URL")
-        self.fake_login_button = QPushButton("Generate Failed Login")
-        self.stop_login_button = QPushButton("Stop Alerts")
+        self.login_page_button = QPushButton("Open Login Page")
         self.folder_button = QPushButton("Monitor Folder")
         self.export_button = QPushButton("Export Logs CSV")
 
-        url_layout.addWidget(self.url_input)
-        url_layout.addWidget(self.scan_button)
-        url_layout.addWidget(self.fake_login_button)
-        url_layout.addWidget(self.stop_login_button)
-        url_layout.addWidget(self.folder_button)
-        url_layout.addWidget(self.export_button)
+        button_layout.addWidget(self.login_page_button)
+        button_layout.addWidget(self.folder_button)
+        button_layout.addWidget(self.export_button)
 
         # Create threat logs table.
         self.logs_table = QTableWidget()
+        self.logs_table.setMinimumHeight(260)
+        self.logs_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.logs_table.setColumnCount(4)
         self.logs_table.setHorizontalHeaderLabels(["Time", "Threat Type", "Message", "Risk"])
         self.logs_table.setColumnWidth(0, 160)
         self.logs_table.setColumnWidth(1, 140)
-        self.logs_table.setColumnWidth(2, 620)
         self.logs_table.setColumnWidth(3, 80)
-        main_layout.addWidget(self.logs_table)
+        self.logs_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.logs_table.verticalHeader().setDefaultSectionSize(28)
+        main_layout.addWidget(self.logs_table, 1)
 
         # Connect buttons with functions.
-        self.scan_button.clicked.connect(self.scan_url)
-        self.fake_login_button.clicked.connect(self.start_failed_login_demo)
-        self.stop_login_button.clicked.connect(self.stop_failed_login_demo)
+        self.login_page_button.clicked.connect(self.open_login_page)
         self.folder_button.clicked.connect(self.choose_folder)
         self.export_button.clicked.connect(self.export_logs_to_csv)
 
@@ -181,13 +181,6 @@ class CyberDashboardWindow(QMainWindow):
 
             QPushButton:hover {
                 background-color: #008855;
-            }
-
-            QLineEdit {
-                background-color: #0b1220;
-                color: #ffffff;
-                padding: 8px;
-                border: 1px solid #00aa66;
             }
 
             QTextEdit {
@@ -244,20 +237,9 @@ class CyberDashboardWindow(QMainWindow):
         self.file_alert_timer.timeout.connect(self.check_file_alerts)
         self.file_alert_timer.start(1000)
 
-        # Timer for repeated failed login demo.
-        self.login_timer = QTimer()
-        self.login_timer.timeout.connect(self.create_failed_login)
-
-        # Timer for fake automatic threats every few seconds.
-        self.fake_threat_timer = QTimer()
-        self.fake_threat_timer.timeout.connect(self.generate_sample_threat)
-        self.fake_threat_timer.start(5000)
-
     def get_threat_color(self, threat_type):
         # Return different color for different analysis output.
-        if threat_type == "Phishing URL":
-            return "#ff5555"
-        elif threat_type == "Failed Login":
+        if threat_type == "Failed Login":
             return "#ffb020"
         elif threat_type == "File Activity":
             return "#55aaff"
@@ -359,66 +341,18 @@ class CyberDashboardWindow(QMainWindow):
 
         self.update_stats()
 
-    def scan_url(self):
-        # Get URL text from input box.
-        url = self.url_input.text().strip()
-
-        if url == "":
-            self.alert_box.append("Please enter a URL first.")
-            return
-
-        # Scan URL using simple URLScanner class.
-        is_suspicious, result_message = self.url_scanner.scan_url(url)
-
-        if is_suspicious:
-            message = "Phishing URL found: " + url + " (" + result_message + ")"
-            self.add_threat_log("Phishing URL", message, 10)
-        else:
-            self.alert_box.append("URL looks safe: " + url)
-            write_log("Safe URL checked - " + url)
-
-        self.url_input.clear()
-
-    def create_failed_login(self):
-        # Create a fake failed login alert.
-        message = self.login_monitor.generate_failed_login()
+    def record_failed_login(self, message):
+        # Record a failed login from the demo login page.
         self.add_threat_log("Failed Login", message, 5)
 
-    def start_failed_login_demo(self):
-        # Start repeated failed login demo every 2 seconds.
-        if not self.login_timer.isActive():
-            self.login_timer.start(2000)
-            self.alert_box.append("<span style='color:#ffb020;'>Failed login demo started.</span>")
+    def open_login_page(self):
+        # Open a separate login window for the presentation demo.
+        if self.login_page is None:
+            self.login_page = LoginPage(self.record_failed_login, self)
 
-        # Restart automatic sample threats if they were stopped.
-        if not self.fake_threat_timer.isActive():
-            self.fake_threat_timer.start(5000)
-
-        # Also create one alert immediately.
-        self.create_failed_login()
-
-    def stop_failed_login_demo(self):
-        # Stop repeated failed login demo.
-        if self.login_timer.isActive():
-            self.login_timer.stop()
-
-        # Stop automatic sample threats also.
-        # This prevents repeated Suspicious Activity messages.
-        if self.fake_threat_timer.isActive():
-            self.fake_threat_timer.stop()
-
-        self.alert_box.append("<span style='color:#00ff88;'>Automatic demo alerts stopped.</span>")
-
-    def generate_sample_threat(self):
-        # Randomly generate a sample threat for demo purpose.
-        random_number = random.randint(1, 3)
-
-        if random_number == 1:
-            self.create_failed_login()
-        elif random_number == 2:
-            self.add_threat_log("Suspicious Activity", "Multiple password attempts detected", 5)
-        else:
-            self.add_threat_log("File Activity", "Demo file modification alert", 3)
+        self.login_page.show()
+        self.login_page.raise_()
+        self.login_page.activateWindow()
 
     def choose_folder(self):
         # Open folder selection dialog.
